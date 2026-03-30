@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Doppler Radar</title>
+
+<style>
+body {
+ background:#050505;
+ color:#eee;
+ font-family:'Segoe UI';
+ display:flex;
+ flex-direction:column;
+ align-items:center;
+ padding:20px;
+}
+
+.card {
+ background:#111;
+ padding:15px;
+ border-radius:10px;
+ border:1px solid #222;
+ margin-bottom:15px;
+ width:450px;
+}
+
+h2 {
+ color:#ff9900;
+ text-align:center;
+ font-size:0.8em;
+ letter-spacing:3px;
+ border-bottom:1px solid #333;
+}
+
+label { font-size:0.7em; color:#777; }
+
+input, button {
+ width:100%;
+ padding:8px;
+ margin:5px 0;
+ background:#1a1a1a;
+ border:1px solid #333;
+ color:#fff;
+}
+
+button {
+ background:#ff9900;
+ color:#000;
+ cursor:pointer;
+}
+
+canvas { border:1px solid #333; cursor:crosshair; }
+</style>
+</head>
+
+<body>
+
+<div class="card">
+<h2>DOPPLER CONTROL</h2>
+
+<label>Upload Map</label>
+<input type="file" id="mapUpload">
+
+<label>Rotation</label>
+<input id="rot" type="number" value="90">
+
+<label>Inflow</label>
+<input id="inw" type="number" value="70">
+
+<label>Updraft</label>
+<input id="up" type="number" value="60">
+
+<label>Tornado Width</label>
+<input id="torWidth" type="range" min="5" max="500" value="50">
+
+<div id="widthVal">Width: 220</div>
+
+<button onclick="toggleTransparency()">Toggle Radar Transparency</button>
+
+<div id="calc" style="margin-top:10px;color:#ff9900;text-align:center;"></div>
+
+</div>
+
+<canvas id="radar" width="600" height="650"></canvas>
+
+<script>
+
+// ===== SETUP =====
+const canvas = document.getElementById('radar');
+const ctx = canvas.getContext('2d');
+
+let radar = { x:200, y:300 };
+let tor   = { x:360, y:300, w:220 };
+
+let dir = 0;
+let drag = null;
+
+let size = 8;
+let radarRange = 280;
+
+let alpha = 0.75; // transparency
+let mapImg = new Image();
+
+// ===== MAP UPLOAD =====
+mapUpload.onchange = e => {
+ let file = e.target.files[0];
+ if(file){
+  mapImg.src = URL.createObjectURL(file);
+ }
+};
+
+// ===== TRANSPARENCY =====
+function toggleTransparency(){
+ alpha = (alpha === 0.25) ? 0.75 : 0.25;
+ document.querySelector('button').innerText =
+  alpha === 0.25 ? "Transparency: LOW" : "Transparency: HIGH";
+ draw();
+}
+
+// ===== INTERACTION =====
+canvas.onmousedown = e => {
+ let r = canvas.getBoundingClientRect();
+ let x = e.clientX - r.left;
+ let y = e.clientY - r.top;
+
+ if(Math.hypot(x-radar.x,y-radar.y)<10) drag='radar';
+ else if(Math.hypot(x-tor.x,y-tor.y)<10) drag='tor';
+ else if(x>520 && y<80) drag='arrow';
+};
+
+canvas.onmousemove = e => {
+ if(!drag) return;
+
+ let r = canvas.getBoundingClientRect();
+ let x = e.clientX - r.left;
+ let y = e.clientY - r.top;
+
+ if(drag==='radar'){ radar.x=x; radar.y=y; }
+ if(drag==='tor'){ tor.x=x; tor.y=y; }
+ if(drag==='arrow'){ dir = Math.atan2(y-40,x-560); }
+
+ draw();
+};
+
+canvas.onmouseup = ()=> drag=null;
+
+// ===== WIDTH =====
+torWidth.oninput = e=>{
+ tor.w = +e.target.value;
+ widthVal.innerText = "Width: " + tor.w;
+ draw();
+};
+
+// ===== CALC =====
+function updateCalc(){
+ let r=+rot.value||0;
+ let i=+inw.value||0;
+ let u=+up.value||0;
+
+ let avg=(r+i+u)/3;
+ let mph=avg*2.23694;
+
+ calc.innerHTML = "WIND SPEED: <b>"+mph.toFixed(1)+" MPH</b>";
+}
+
+// ===== DRAW =====
+function draw(){
+
+ ctx.clearRect(0,0,600,650);
+
+ // ===== DRAW MAP FIRST =====
+ if(mapImg.src){
+  ctx.globalAlpha = 1;
+  ctx.drawImage(mapImg,0,0,600,600);
+ }
+
+ let R=+rot.value||0;
+ let I=+inw.value||0;
+
+ let nx = Math.cos(dir);
+ let ny = Math.sin(dir);
+
+ for(let x=0;x<600;x+=size){
+  for(let y=0;y<600;y+=size){
+
+   let distRadar = Math.hypot(x-radar.x,y-radar.y);
+   if(distRadar > radarRange) continue;
+
+   let dx=x-tor.x, dy=y-tor.y;
+   let d=Math.hypot(dx,dy);
+
+   let losX=x-radar.x;
+   let losY=y-radar.y;
+   let mag=Math.hypot(losX,losY)||1;
+
+   let windX=0, windY=0;
+
+   if(d<tor.w){
+    let a=Math.atan2(dy,dx);
+    let f=1-(d/tor.w);
+
+    windX += -Math.sin(a)*R*f;
+    windY +=  Math.cos(a)*R*f;
+
+    windX += -Math.cos(a)*I*f;
+    windY += -Math.sin(a)*I*f;
+   }
+
+   windX += Math.cos(dir)*30;
+   windY += Math.sin(dir)*30;
+
+   let v=(windX*losX + windY*losY)/mag;
+
+   let dot=(losX*nx + losY*ny);
+   if(Math.abs(dot)<12) v=0;
+
+   ctx.globalAlpha = alpha;
+   ctx.fillStyle = velColor(v);
+   ctx.fillRect(x,y,size,size);
+   ctx.globalAlpha = 1;
+  }
+ }
+
+ drawLegend();
+ drawArrow();
+ drawDot(radar,'cyan');
+ drawDot(tor,'magenta');
+
+ // radar circle
+ ctx.strokeStyle='rgba(200,200,200,0.3)';
+ ctx.beginPath();
+ ctx.arc(radar.x,radar.y,radarRange,0,Math.PI*2);
+ ctx.stroke();
+
+ updateCalc();
+}
+
+// ===== COLORS =====
+function velColor(v){
+ if(v>=150) return '#ffffff';
+ if(v>=135) return '#d2b48c';
+ if(v>=120) return '#8b4513';
+ if(v>=105) return '#deb887';
+ if(v>=90) return '#ff8c00';
+ if(v>=75) return '#ffa500';
+ if(v>=60) return '#ff4500';
+ if(v>=45) return '#ff6666';
+ if(v>=30) return '#ff0000';
+ if(v>=15) return '#cc6666';
+ if(v>=0) return '#808080';
+
+ if(v>=-15) return '#6b8e23';
+ if(v>=-30) return '#008000';
+ if(v>=-45) return '#40e0d0';
+ if(v>=-60) return '#00ffff';
+ if(v>=-75) return '#add8e6';
+ if(v>=-90) return '#0000ff';
+ if(v>=-105) return '#00008b';
+ if(v>=-120) return '#800080';
+ if(v>=-135) return '#301934';
+ return '#000000';
+}
+
+// ===== LEGEND =====
+function drawLegend(){
+ ctx.fillStyle='white';
+ ctx.font='14px Segoe UI';
+ ctx.textAlign='center';
+ ctx.fillText('VELOCITY',300,600);
+
+ let grad=ctx.createLinearGradient(80,610,520,610);
+
+ let stops=[
+ [-150,'#000'],[-135,'#301934'],[-120,'#800080'],[-105,'#00008b'],
+ [-90,'#0000ff'],[-75,'#add8e6'],[-60,'#00ffff'],[-45,'#40e0d0'],
+ [-30,'#008000'],[-15,'#6b8e23'],[0,'#808080'],
+ [15,'#cc6666'],[30,'#ff0000'],[45,'#ff6666'],[60,'#ff4500'],
+ [75,'#ffa500'],[90,'#ff8c00'],[105,'#deb887'],
+ [120,'#8b4513'],[135,'#d2b48c'],[150,'#fff']
+ ];
+
+ stops.forEach((s,i)=>{
+  grad.addColorStop(i/(stops.length-1),s[1]);
+ });
+
+ ctx.fillStyle=grad;
+ ctx.fillRect(80,615,440,20);
+
+ ctx.font='10px Segoe UI';
+ stops.forEach(s=>{
+  let pos=80+((s[0]+150)/300)*440;
+  ctx.fillText(s[0],pos,640);
+ });
+}
+
+// ===== UI =====
+function drawArrow(){
+ ctx.save();
+ ctx.translate(560,40);
+ ctx.rotate(dir);
+ ctx.fillStyle='white';
+ ctx.beginPath();
+ ctx.moveTo(0,0);
+ ctx.lineTo(-12,6);
+ ctx.lineTo(-12,-6);
+ ctx.fill();
+ ctx.restore();
+}
+
+function drawDot(p,c){
+ ctx.fillStyle=c;
+ ctx.beginPath();
+ ctx.arc(p.x,p.y,6,0,Math.PI*2);
+ ctx.fill();
+}
+
+// ===== START =====
+draw();
+
+</script>
+</body>
+</html>
